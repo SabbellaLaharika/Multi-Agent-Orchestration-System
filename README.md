@@ -14,29 +14,56 @@ This system enables autonomous AI agents (**Planner**, **Researcher**, and **Syn
 
 ---
 
+## 🎯 Problem Solved & Real-World Use Cases
+
+Standard LLM integrations are typically **stateless, blocking, and opaque**: a single HTTP request waits for a monolithic prompt-response call, fails completely if an external API times out, and leaves no audit trail of how the model reached its conclusion.
+
+This system solves those production bottlenecks by separating **planning**, **tool execution**, and **synthesis** into an observable state machine:
+- **Real-Time Research & Executive Briefings:** Autonomously gathers live web/news data, structures findings, and streams progress to analysts.
+- **Financial & Quantitative Triage:** Combines deterministic arithmetic evaluation (`ast.parse`) with market/trend context without risking LLM math hallucinations or `eval()` injection.
+- **Travel & Operations Planning:** Pairs live meteorological lookups with activity/packing recommendations in an auditable, replayable timeline.
+
+---
+
 ## 🖼️ System Architecture & Visual Overview
 
 ### 1. High-Level Architecture Diagram
 ![System Architecture Overview](assets/architecture_overview.jpg)
 
-### 2. Stateful Agentic Workflow Diagram
+> **Why this matters:** Separating the **React UI (`:3000`)**, **FastAPI Gateway (`:8000`)**, **LangGraph Engine**, **Celery/Redis Queue**, and **PostgreSQL Audit Store** ensures that long-running AI reasoning never blocks HTTP clients. `POST /api/tasks` returns a `task_id` immediately while execution continues asynchronously.
+
+### 2. Stateful Agentic Workflow Diagram (Why LangGraph?)
 ![Multi-Agent State Graph Workflow](assets/multi_agent_workflow.jpg)
+
+> **Why LangGraph over free-form chat loops (e.g., AutoGen):** Instead of unpredictable agent-to-agent conversations, LangGraph models orchestration as an explicit `StateGraph` with a shared `AgentState` (`TypedDict`). Deterministic conditional routing (`should_continue`) guarantees the **Researcher** loops only across the **Planner's** defined steps before handing off to the **Synthesizer**.
+
+### 3. Pydantic-Validated Tools & Multi-Tier Resilience
+![Tool Resilience Tiers](assets/tool_resilience_tiers.jpg)
+
+> **Graceful degradation under failure:** External APIs frequently rate-limit or time out. Every custom tool enforces strict **Pydantic** input schemas and cascades through **3 fallback tiers** (e.g., Brave Search → Tavily → contextual fallback; OpenWeather → dynamic forecast; `ast.parse` safe arithmetic evaluator instead of `eval()`)—returning descriptive text rather than crashing the graph.
+
+### 4. Real-Time WebSocket Streaming & PostgreSQL Audit Replay
+![WebSocket & Audit Flow](assets/websocket_audit_flow.jpg)
+
+> **Solving cross-thread streaming & reconnects:** Because the LangGraph workflow runs in a background thread separate from FastAPI's main `asyncio` event loop, `ConnectionManager` uses `asyncio.run_coroutine_threadsafe` to push live events safely to connected browsers. On reconnect or page refresh, the endpoint replays historical `agent_events` from PostgreSQL and maintains connection health with a 15-second `ping`/`pong` heartbeat.
+
+### 5. Docker Compose 5-Service Topology
+![Docker Compose Topology](assets/docker_compose_topology.jpg)
+
+> **Deterministic startup ordering:** In multi-container stacks, backend services often crash if they boot before PostgreSQL or Redis are ready. `docker-compose.yml` configures `pg_isready` and `redis-cli ping` healthchecks with `depends_on` conditions so `api` and `worker` only start once storage and messaging are healthy.
 
 ---
 
-## 🌟 Key Features & Capabilities
+## 🧩 Agent Roles & Custom Toolset
 
-- **Stateful Agentic Graph (`LangGraph`)**: Replaces simple prompt-response loops with a structured `StateGraph` that manages dynamic transitions between three distinct agent roles:
-  1. 🎯 **Planner Agent**: Analyzes user intent and formulates a 2-to-3 step execution strategy.
-  2. 🔍 **Researcher Agent**: Iteratively selects and executes specialized Pydantic-validated tools.
-  3. 📝 **Synthesizer Agent**: Aggregates all empirical findings into a structured Executive Report.
-- **Pydantic-Validated Custom Tooling**:
-  - ☀️ `weather_tool`: Weather forecasts and atmospheric conditions with metric/imperial unit support.
-  - 🧮 `data_analysis_tool`: Safe mathematical evaluation, financial trend calculations, and news extraction.
-  - 🌐 `web_search_tool`: Web research integration with domain fallback handling.
-- **Asynchronous Task Offloading**: Long-running tool executions offloaded asynchronously to background Celery workers via Redis message broker.
-- **Production Auditability & State Persistence**: Every agent thought, tool payload, and result logged to PostgreSQL (`task_runs` and `agent_events` tables).
-- **Real-Time WebSocket Event Streaming**: Live event streaming to a React UI dashboard with a trace timeline and Markdown report generator.
+| Component | Role / Responsibility |
+| :--- | :--- |
+| **Planner Agent** | Breaks the user prompt into a 2-to-3 step execution strategy. |
+| **Researcher Agent** | Iteratively selects and invokes Pydantic-validated tools for each step. |
+| **Synthesizer Agent** | Compiles all tool findings into a structured Markdown Executive Report. |
+| `weather_tool` | Retrieves live weather forecasts with metric/imperial unit support. |
+| `data_analysis_tool` | Performs `ast.parse` arithmetic evaluation, trend analysis, and news extraction. |
+| `web_search_tool` | Queries live search providers with multi-tier fallback handling. |
 
 ---
 
@@ -44,17 +71,31 @@ This system enables autonomous AI agents (**Planner**, **Researcher**, and **Syn
 
 ```mermaid
 graph TD
-    Client[React UI - Port 3000] -->|1. POST /api/tasks| API[FastAPI Server - Port 8000]
+    Client["React UI - Port 3000"] -->|1. POST /api/tasks| API["FastAPI Server - Port 8000"]
     Client <-->|2. WS /api/ws/task_id| API
-    API -->|3. Persist TaskRun & AgentEvent| DB[(PostgreSQL Database)]
-    API -->|4. Dispatch Workflow| Graph[LangGraph State Machine]
-    Graph -->|Planner Agent| Plan[Formulate Sub-steps]
-    Graph -->|Researcher Agent| Tools[Execute Tools via Celery]
-    Tools -->|5. Queue Task| Redis[(Redis Broker)]
-    Redis -->|6. Consume Task| Worker[Celery Worker]
+    API -->|3. Persist TaskRun & AgentEvent| DB[("PostgreSQL Database")]
+    API -->|4. Dispatch Workflow| Graph["LangGraph State Machine"]
+    Graph -->|Planner Agent| Plan["Formulate Sub-steps"]
+    Graph -->|Researcher Agent| Tools["Execute Tools via Celery"]
+    Tools -->|5. Queue Task| Redis[("Redis Broker")]
+    Redis -->|6. Consume Task| Worker["Celery Worker"]
     Worker -->|7. Return Result| Graph
-    Graph -->|Synthesizer Agent| Output[Final Markdown Response]
+    Graph -->|Synthesizer Agent| Output["Final Markdown Response"]
     Graph -->|8. Push Stream Events| API
+
+    classDef frontend fill:#0c4a6e,stroke:#38bdf8,stroke-width:2px,color:#f8fafc
+    classDef api fill:#134e4a,stroke:#2dd4bf,stroke-width:2px,color:#f8fafc
+    classDef agent fill:#312e81,stroke:#a78bfa,stroke-width:2px,color:#f8fafc
+    classDef worker fill:#064e3b,stroke:#34d399,stroke-width:2px,color:#f8fafc
+    classDef db fill:#451a03,stroke:#fbbf24,stroke-width:2px,color:#f8fafc
+    classDef redis fill:#450a0a,stroke:#f87171,stroke-width:2px,color:#f8fafc
+
+    class Client frontend
+    class API api
+    class Graph,Plan,Output agent
+    class Tools,Worker worker
+    class DB db
+    class Redis redis
 ```
 
 ---
@@ -65,7 +106,10 @@ graph TD
 Multi-Agent-Orchestration-System/
 ├── assets/                          # Visual architecture diagrams and documentation graphics
 │   ├── architecture_overview.jpg    # System architectural overview diagram
-│   └── multi_agent_workflow.jpg     # Agent state graph workflow diagram
+│   ├── multi_agent_workflow.jpg     # Agent state graph workflow diagram
+│   ├── tool_resilience_tiers.jpg    # Pydantic validation & 3-tier fallback flow
+│   ├── websocket_audit_flow.jpg     # WebSocket streaming, heartbeat & DB replay
+│   └── docker_compose_topology.jpg  # 5-service Docker Compose network & healthchecks
 ├── backend/
 │   ├── app/
 │   │   ├── agents/                  # LangGraph state machine, agent nodes, & state schema
@@ -201,3 +245,12 @@ CREATE TABLE agent_events (
 ## 📖 Deep-Dive System Evaluation
 
 For complete architectural comparisons between **LangGraph vs. AutoGen**, detailed agent prompts, and Pydantic tool schema definitions, refer to [EVALUATION.md](EVALUATION.md).
+
+---
+
+## 🔭 Architectural Trade-offs & Future Roadmap
+
+- **Async Database Replay:** Replace the synchronous `SyncSessionLocal()` query during WebSocket reconnect hydration with SQLAlchemy `AsyncSession` to prevent blocking the event loop under high concurrency.
+- **Distributed Tool Dispatch:** Route long-running tool calls inside `researcher_node` through Celery's `.delay()` queue rather than in-process execution for horizontal worker scaling.
+- **Reverse Proxy & TLS:** Replace the explicit `:8000` WebSocket port in `useAgentWebSocket.ts` with relative `/api/ws/{task_id}` paths behind an Nginx/Vite reverse proxy for production `wss://` termination.
+- **Production Hardening:** Add Alembic schema migrations, automated Pytest + Testcontainers integration tests, and LangGraph human-in-the-loop interruption breakpoints before high-impact tool calls.

@@ -1,3 +1,5 @@
+import ast
+import operator
 import os
 import re
 import requests
@@ -19,6 +21,42 @@ def _extract_news_query(topic: str) -> str:
         return words[0]
     return "artificial intelligence"
 
+_BIN_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+_UNARY_OPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+def _eval_ast_node(node: ast.AST) -> float | int:
+    """Safely evaluate an arithmetic AST node without executing arbitrary code."""
+    if isinstance(node, ast.Expression):
+        return _eval_ast_node(node.body)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return node.value
+    if isinstance(node, ast.BinOp) and type(node.op) in _BIN_OPS:
+        left = _eval_ast_node(node.left)
+        right = _eval_ast_node(node.right)
+        return _BIN_OPS[type(node.op)](left, right)
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
+        return _UNARY_OPS[type(node.op)](_eval_ast_node(node.operand))
+    raise ValueError(f"Unsupported expression element: {type(node).__name__}")
+
+
+def _safe_eval_arithmetic(expr: str) -> float | int:
+    """Parse and evaluate a pure arithmetic expression string safely via AST."""
+    tree = ast.parse(expr, mode="eval")
+    return _eval_ast_node(tree)
+
+
 def execute_data_analysis(topic: str, mode: str = "analysis") -> str:
     """
     Executes analytical tasks, arithmetic calculations, or news retrieval.
@@ -32,7 +70,7 @@ def execute_data_analysis(topic: str, mode: str = "analysis") -> str:
             match = re.search(r'([\d\s\+\-\*\/\(\)\.]{3,})', topic)
             if match:
                 expr = match.group(1).strip()
-                result = eval(expr, {"__builtins__": {}})
+                result = _safe_eval_arithmetic(expr)
                 return f"Calculation Result for '{expr}': {result}"
             else:
                 return f"Error: Could not extract valid arithmetic expression from '{topic}'."
