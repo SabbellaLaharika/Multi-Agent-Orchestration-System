@@ -14,6 +14,12 @@ This system enables autonomous AI agents (**Planner**, **Researcher**, and **Syn
 
 ---
 
+## 🎥 Project Demo
+
+[![Watch the Multi-Agent AI Orchestration System Demo on YouTube](https://img.youtube.com/vi/4MThMby7vzM/maxresdefault.jpg)](https://youtu.be/4MThMby7vzM)
+
+---
+
 ## 🎯 Problem Solved & Real-World Use Cases
 
 Standard LLM integrations are typically **stateless, blocking, and opaque**: a single HTTP request waits for a monolithic prompt-response call, fails completely if an external API times out, and leaves no audit trail of how the model reached its conclusion.
